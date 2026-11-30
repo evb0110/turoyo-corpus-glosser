@@ -42,6 +42,7 @@ from maalula_glosser.editor import labels as L
 from maalula_glosser.editor import lexeme_resolve as LR
 from maalula_glosser.editor import relink as RL
 from maalula_glosser.editor import mutes as MU
+from maalula_glosser.editor import search as SR
 from maalula_glosser.editor import senses as SE
 from maalula_glosser.editor import session as S
 from maalula_glosser.editor import docx_export as X
@@ -800,17 +801,20 @@ def create_app(root: Path | str = ".", *, warm: bool = False) -> FastAPI:
         return totals
 
     if warm:
-        # Fill `store`'s per-document cache off the request path: a cold
-        # pass over the hosted shelf parses every session (~15 s), which the
-        # first "проверено" click or homepage visit after a restart would
-        # otherwise wait for.
-        def _warm_review_cache() -> None:
+        # Fill `store`'s per-document caches (homepage rows, review lines, and
+        # full-text search summaries) in a single pass off the request path so
+        # the first review click, homepage load, or search after a restart is
+        # instant without reading every session twice.
+        def _warm_store_caches() -> None:
             try:
-                _review_totals()
+                store.warm_summaries({
+                    "review-lines": _review_lines,
+                    SR.SEARCH_SUMMARY_KIND: SR.build_document_index,
+                })
             except Exception:  # a warm-up must never take the server down
                 pass
 
-        threading.Thread(target=_warm_review_cache, name="review-cache-warm",
+        threading.Thread(target=_warm_store_caches, name="store-cache-warm",
                          daemon=True).start()
 
     def _review_statistics() -> dict[str, Any]:
@@ -1107,6 +1111,46 @@ def create_app(root: Path | str = ".", *, warm: bool = False) -> FastAPI:
             raise HTTPException(404, "no such document")
         return templates.TemplateResponse(
             request, "editor.html", {"document_id": document_id})
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon_ico():
+        icon_path = root / WEB / "static" / "favicon.ico"
+        if icon_path.is_file():
+            return FileResponse(icon_path, media_type="image/x-icon")
+        svg_path = root / WEB / "static" / "favicon.svg"
+        if svg_path.is_file():
+            return FileResponse(svg_path, media_type="image/svg+xml")
+        raise HTTPException(404, "favicon not found")
+
+    @app.get("/search", response_class=HTMLResponse)
+    def search_page(request: Request):
+        documents = [
+            {"document_id": row["document_id"], "title": row["title"]}
+            for row in store.list()
+            if row.get("document_id")
+        ]
+        documents.sort(key=lambda row: row["title"].casefold())
+        return templates.TemplateResponse(
+            request, "search.html", {"documents": documents})
+
+    @app.get("/api/search")
+    def full_text_search(
+        q: str = "",
+        field: str = "all",
+        doc: str = "",
+        fold: bool = True,
+        limit: int = 50,
+        offset: int = 0,
+    ):
+        return SR.search_documents(
+            store,
+            q,
+            field=field,
+            document_id=doc.strip() or None,
+            ignore_diacritics=fold,
+            limit=limit,
+            offset=offset,
+        )
 
     @app.get("/labels", response_class=HTMLResponse)
     def labels_page(request: Request):

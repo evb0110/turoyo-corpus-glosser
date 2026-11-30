@@ -4,18 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Turoyo Corpus Glosser</title>
-  <link rel="stylesheet" href="/static/editor.css">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="alternate icon" href="/static/favicon.ico">
+  <link rel="stylesheet" href="/static/editor.css?v=20261130-search1">
 </head>
 <body>
   <header class="bar">
     <strong>Turoyo Corpus Glosser</strong>
+    <a href="/search">Поиск</a>
     <a href="/labels">Инвентарь глосс</a>
     <a href="/senses">Словник</a>
     <a href="/guide">Инструкция</a>
-<a href="/stats">Статистика</a>
+    <a href="/stats">Статистика</a>
   </header>
 
   <main class="wrap">
+    <section class="card">
+      <h2>Полнотекстовый поиск</h2>
+      <form class="search-row" action="/search" method="get">
+        <input name="q" type="search" placeholder="Слово, морфема, глосса, перевод или примечание по всем текстам…">
+        <button type="submit">Найти</button>
+      </form>
+    </section>
+
     <section class="card">
       <h2>Новый текст</h2>
       <p class="muted">Вставьте новый текст. <b>Одна строка — один

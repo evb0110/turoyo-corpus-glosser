@@ -84,6 +84,52 @@ class SessionStore:
         path = self.path(document_id)
         return self._cached(path, kind, lambda: compute(self.load(document_id)))
 
+    def warm_summaries(
+        self,
+        builders: dict[str, Callable[[dict[str, Any]], Any]],
+    ) -> None:
+        """Populate cached rows and named summaries in one read per session."""
+        if not self.dir.exists():
+            return
+        for path in sorted(self.dir.glob("*.json")):
+            try:
+                st = path.stat()
+            except FileNotFoundError:
+                continue
+            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+            needed: list[tuple[str, Callable[[dict[str, Any]], Any]]] = []
+            with self._cache_lock:
+                row_hit = self._cache.get(("row", path))
+                need_row = row_hit is None or row_hit[0] != stamp
+                for kind, fn in builders.items():
+                    hit = self._cache.get((kind, path))
+                    if hit is None or hit[0] != stamp:
+                        needed.append((kind, fn))
+            if not need_row and not needed:
+                continue
+            try:
+                data = read_json(path, None)
+            except FileNotFoundError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            if need_row:
+                row = {
+                    "document_id": data.get("document_id"),
+                    "title": data.get("title") or "(untitled)",
+                    "updated": data.get("updated"),
+                    "counts": S.counts(data),
+                }
+                with self._cache_lock:
+                    self._cache[("row", path)] = (stamp, row)
+            if needed:
+                S.normalize_morphology(data)
+                S.validate(data)
+                for kind, fn in needed:
+                    value = fn(data)
+                    with self._cache_lock:
+                        self._cache[(kind, path)] = (stamp, value)
+
     def _cached(self, path: Path, kind: str, compute: Callable[[], Any]) -> Any:
         # Every write goes through `atomic_write_text`, a rename onto the
         # path, so any change gives the file a new inode or mtime or size.
