@@ -1413,6 +1413,7 @@ function render() {
   });
   markAnnotatedWords();
   renderCounts();
+  applyDocSearch({ scroll: false });
 }
 
 // Words with a note or an open discussion get a lilac background, in line 1
@@ -2559,17 +2560,314 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Arriving from the inventory window with ?focus=<token_id>: scroll the token
-// into view and mark it, so the form that was clicked is findable in a long text.
+// ---------------------------------------------------------------------------
+// In-document full-text search (diacritic-insensitive Turoyo-friendly matching)
+// ---------------------------------------------------------------------------
+const DOC_SEARCH = { matches: [], index: -1 };
+
+function foldSearchText(text, ignoreDiacritics = true) {
+  const src = String(text || "").normalize("NFC");
+  if (!src) return "";
+  if (!ignoreDiacritics) {
+    // Strip allophonic ring/tilde below (U+0325, U+0330), keep contrastive marks.
+    return src
+      .normalize("NFD")
+      .replace(/[\u0325\u0330]/g, "")
+      .normalize("NFC")
+      .toLowerCase()
+      .replace(/‿/g, " ");
+  }
+  let out = "";
+  for (const ch of src.toLowerCase()) {
+    if (ch === "ё") {
+      out += "е";
+    } else if (ch === "ə" || ch === "ǝ" || ch === "ә") {
+      out += "e";
+    } else if (ch === "ı") {
+      out += "i";
+    } else if (ch === "‿") {
+      out += " ";
+    } else if (ch >= "\u0400" && ch <= "\u052f") {
+      out += ch;
+    } else {
+      out += ch.normalize("NFD").replace(/\p{Mn}+/gu, "");
+    }
+  }
+  return out;
+}
+
+function parseSearchTerms(query) {
+  const raw = String(query || "").normalize("NFC").trim();
+  if (!raw) return [];
+  const terms = [];
+  const seen = new Set();
+  const re = /"([^"]+)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    const tok = (m[1] !== undefined ? m[1] : m[2] || "").trim();
+    if (!tok) continue;
+    const key = tok.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    terms.push(tok);
+    if (terms.length >= 12) break;
+  }
+  return terms;
+}
+
+function sentenceSearchText(sentence, ignoreDiacritics) {
+  const parts = [sentence.source_line || "", sentence.translation || ""];
+  (sentence.tokens || []).forEach((t) => {
+    if (t.surface) parts.push(t.surface);
+    if (t.lemma) parts.push(t.lemma);
+    const morphs = t.morphemes || [];
+    const seg = morphs.map((m) => (m.sep || "") + (m.form || "")).join("");
+    const gls = morphs.map((m) => (m.sep || "") + (m.gloss || m.suggested || "")).join("");
+    if (seg) parts.push(seg);
+    if (gls) parts.push(gls);
+    morphs.forEach((m) => { if (m.lemma) parts.push(m.lemma); });
+  });
+  (sentence.comments || []).forEach((c) => { if (c.text) parts.push(c.text); });
+  (sentence.discussions || []).forEach((d) => {
+    (d.messages || []).forEach((msg) => {
+      if (msg.author) parts.push(msg.author);
+      if (msg.text) parts.push(msg.text);
+    });
+  });
+  return foldSearchText(parts.join(" "), ignoreDiacritics);
+}
+
+function tokenSearchText(token, ignoreDiacritics) {
+  const morphs = token.morphemes || [];
+  const parts = [
+    token.surface || "",
+    token.lemma || "",
+    morphs.map((m) => (m.sep || "") + (m.form || "")).join(""),
+    morphs.map((m) => (m.sep || "") + (m.gloss || m.suggested || "")).join(""),
+    ...morphs.map((m) => m.lemma || ""),
+  ];
+  return foldSearchText(parts.join(" "), ignoreDiacritics);
+}
+
+function updateDocSearchLinks() {
+  const input = document.getElementById("doc-search-input");
+  const foldBox = document.getElementById("doc-search-fold");
+  const allLink = document.getElementById("doc-search-all");
+  if (!input || !allLink) return;
+  const q = input.value.trim();
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (foldBox && !foldBox.checked) params.set("fold", "0");
+  allLink.href = params.toString() ? `/search?${params.toString()}` : "/search";
+}
+
+function updateDocSearchCounter() {
+  const countEl = document.getElementById("doc-search-count");
+  const prevBtn = document.getElementById("doc-search-prev");
+  const nextBtn = document.getElementById("doc-search-next");
+  const clearBtn = document.getElementById("doc-search-clear");
+  const input = document.getElementById("doc-search-input");
+  if (!countEl || !input) return;
+  const hasQuery = input.value.trim().length > 0;
+  if (clearBtn) clearBtn.hidden = !hasQuery;
+  const total = DOC_SEARCH.matches.length;
+  if (!hasQuery) {
+    countEl.textContent = "";
+    if (prevBtn) prevBtn.disabled = true;
+    if (nextBtn) nextBtn.disabled = true;
+    return;
+  }
+  countEl.textContent = total ? `${DOC_SEARCH.index + 1} / ${total}` : "0 совпадений";
+  if (prevBtn) prevBtn.disabled = total <= 1;
+  if (nextBtn) nextBtn.disabled = total <= 1;
+}
+
+function highlightCurrentDocMatch(scroll = true) {
+  document.querySelectorAll(".sentence.search-current")
+    .forEach((el) => el.classList.remove("search-current"));
+  if (DOC_SEARCH.index < 0 || DOC_SEARCH.index >= DOC_SEARCH.matches.length) {
+    updateDocSearchCounter();
+    return;
+  }
+  const sid = DOC_SEARCH.matches[DOC_SEARCH.index];
+  const block = document.querySelector(`.sentence[data-sentence-id="${CSS.escape(sid)}"]`);
+  if (block) {
+    block.classList.add("search-current");
+    if (scroll) block.scrollIntoView({ block: "center" });
+  }
+  updateDocSearchCounter();
+}
+
+function stepDocSearch(delta) {
+  const total = DOC_SEARCH.matches.length;
+  if (!total) return;
+  DOC_SEARCH.index = (DOC_SEARCH.index + delta + total) % total;
+  highlightCurrentDocMatch(true);
+}
+
+function applyDocSearch({ scroll = true, preferSentenceId = null } = {}) {
+  const input = document.getElementById("doc-search-input");
+  const foldBox = document.getElementById("doc-search-fold");
+  const filterBox = document.getElementById("doc-search-filter");
+  if (!input || !DOC) return;
+
+  updateDocSearchLinks();
+  const ignoreDiacritics = foldBox ? foldBox.checked : true;
+  const filterOnly = filterBox ? filterBox.checked : false;
+  const rawTerms = parseSearchTerms(input.value);
+  const terms = rawTerms.map((t) => foldSearchText(t, ignoreDiacritics)).filter(Boolean);
+
+  document.querySelectorAll(".sentence.search-match, .sentence.search-current, .sentence.search-hidden")
+    .forEach((el) => el.classList.remove("search-match", "search-current", "search-hidden"));
+  document.querySelectorAll(".search-hit")
+    .forEach((el) => el.classList.remove("search-hit"));
+
+  if (!terms.length) {
+    DOC_SEARCH.matches = [];
+    DOC_SEARCH.index = -1;
+    updateDocSearchCounter();
+    return;
+  }
+
+  const prevSid = preferSentenceId || (DOC_SEARCH.index >= 0 ? DOC_SEARCH.matches[DOC_SEARCH.index] : null);
+  const matchedIds = [];
+
+  (DOC.sentences || []).forEach((sentence) => {
+    const block = document.querySelector(
+      `.sentence[data-sentence-id="${CSS.escape(sentence.sentence_id)}"]`);
+    if (!block) return;
+    const hay = sentenceSearchText(sentence, ignoreDiacritics);
+    const matched = terms.every((t) => hay.includes(t));
+    if (!matched) {
+      if (filterOnly) block.classList.add("search-hidden");
+      return;
+    }
+    matchedIds.push(sentence.sentence_id);
+    block.classList.add("search-match");
+
+    // Highlight matching tokens and translation without modifying editable text nodes.
+    (sentence.tokens || []).forEach((tok) => {
+      const th = tokenSearchText(tok, ignoreDiacritics);
+      if (terms.some((t) => th.includes(t))) {
+        const q = `[data-token-id="${CSS.escape(tok.token_id)}"]`;
+        block.querySelectorAll(`.word${q}, .token${q}`)
+          .forEach((el) => el.classList.add("search-hit"));
+      }
+    });
+    if (sentence.translation) {
+      const trHay = foldSearchText(sentence.translation, ignoreDiacritics);
+      if (terms.some((t) => trHay.includes(t))) {
+        block.querySelector(".translation")?.classList.add("search-hit");
+      }
+    }
+  });
+
+  DOC_SEARCH.matches = matchedIds;
+  if (!matchedIds.length) {
+    DOC_SEARCH.index = -1;
+  } else {
+    const kept = prevSid ? matchedIds.indexOf(prevSid) : -1;
+    DOC_SEARCH.index = kept >= 0 ? kept : 0;
+  }
+  highlightCurrentDocMatch(scroll);
+}
+
+(function wireDocSearch() {
+  const input = document.getElementById("doc-search-input");
+  const foldBox = document.getElementById("doc-search-fold");
+  const filterBox = document.getElementById("doc-search-filter");
+  const prevBtn = document.getElementById("doc-search-prev");
+  const nextBtn = document.getElementById("doc-search-next");
+  const clearBtn = document.getElementById("doc-search-clear");
+  if (!input) return;
+
+  let timer = null;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => applyDocSearch({ scroll: true }), 120);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      clearTimeout(timer);
+      if (!DOC_SEARCH.matches.length && input.value.trim()) {
+        applyDocSearch({ scroll: true });
+      } else {
+        stepDocSearch(e.shiftKey ? -1 : 1);
+      }
+    } else if (e.key === "Escape") {
+      if (input.value) {
+        input.value = "";
+        if (filterBox) filterBox.checked = false;
+        applyDocSearch({ scroll: false });
+      } else {
+        input.blur();
+      }
+    }
+  });
+  foldBox?.addEventListener("change", () => applyDocSearch({ scroll: false }));
+  filterBox?.addEventListener("change", () => applyDocSearch({ scroll: false }));
+  prevBtn?.addEventListener("click", () => stepDocSearch(-1));
+  nextBtn?.addEventListener("click", () => stepDocSearch(1));
+  clearBtn?.addEventListener("click", () => {
+    input.value = "";
+    if (filterBox) filterBox.checked = false;
+    applyDocSearch({ scroll: false });
+    input.focus();
+  });
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      input.focus();
+      input.select();
+    }
+  });
+})();
+
+// Arriving from the inventory window with ?focus=<token_id> or from full-text
+// search with ?sentence=<sentence_id>&q=<query>: scroll the target into view
+// and highlight it so the clicked match is immediately visible in a long text.
 function focusRequestedToken() {
-  const wanted = new URLSearchParams(window.location.search).get("focus");
-  if (!wanted) return;
-  const el = blockOf(wanted);
-  if (!el) return;
-  el.scrollIntoView({ block: "center" });
-  el.classList.add("focused");
-  // the highlight is a pointer, not a state: drop it once it has been seen
-  setTimeout(() => el.classList.remove("focused"), 4000);
+  const params = new URLSearchParams(window.location.search);
+  const wantedToken = params.get("focus");
+  const wantedSentence = params.get("sentence");
+  const wantedQuery = params.get("q");
+  const wantedFold = params.get("fold");
+
+  if (wantedQuery) {
+    const input = document.getElementById("doc-search-input");
+    const foldBox = document.getElementById("doc-search-fold");
+    if (foldBox && (wantedFold === "0" || wantedFold === "false")) {
+      foldBox.checked = false;
+    }
+    if (input) {
+      input.value = wantedQuery;
+      applyDocSearch({
+        scroll: !wantedToken && !wantedSentence,
+        preferSentenceId: wantedSentence || null,
+      });
+    }
+  }
+
+  if (wantedToken) {
+    const el = blockOf(wantedToken);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      el.classList.add("focused");
+      setTimeout(() => el.classList.remove("focused"), 4000);
+      return;
+    }
+  }
+
+  if (wantedSentence) {
+    const block = document.querySelector(
+      `.sentence[data-sentence-id="${CSS.escape(wantedSentence)}"]`);
+    if (block) {
+      block.scrollIntoView({ block: "center" });
+      block.classList.add("focused");
+      setTimeout(() => block.classList.remove("focused"), 4000);
+    }
+  }
 }
 
 

@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Редактор — Corpus Glosser</title>
-  <link rel="stylesheet" href="/static/editor.css?v=20261012-ritter1">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="alternate icon" href="/static/favicon.ico">
+  <link rel="stylesheet" href="/static/editor.css?v=20261130-search1">
   <link rel="stylesheet" href="/static/timecodes.css?v=20260927-1">
 </head>
 <body data-document-id="{{ document_id }}">
@@ -23,15 +25,38 @@
       <a id="dl-json" href="#" download>json</a>
       <a id="dl-csv" href="#" download>csv</a>
     </span>
+    <a href="/search">Поиск</a>
     <a href="/labels">Инвентарь глосс</a>
     <button id="relink" type="button"
       title="Привязать проверенные слова к словнику: показать, что изменится, и применить (одним Ctrl+Z)">Леммы…</button>
     <a href="/senses">Словник</a>
     <a href="/guide">Инструкция</a>
-<a href="/stats">Статистика</a>
+    <a href="/stats">Статистика</a>
   </header>
 
   <div id="lock-bar" class="lock-bar"></div>
+
+  <div id="doc-search-bar" class="doc-search-bar" role="search">
+    <input
+      id="doc-search-input"
+      type="search"
+      placeholder="Поиск в этом тексте (Ctrl+Shift+F): текст, морфемы, глоссы, перевод, примечания…"
+      aria-label="Поиск в этом тексте"
+    >
+    <span id="doc-search-count" class="muted doc-search-count"></span>
+    <button id="doc-search-prev" type="button" class="ghost" title="Предыдущее совпадение (Shift+Enter)" disabled>↑</button>
+    <button id="doc-search-next" type="button" class="ghost" title="Следующее совпадение (Enter)" disabled>↓</button>
+    <label class="search-check" title="Находить Mārbobo по marbobo, ḥzelux по hzelux, ё по е">
+      <input id="doc-search-fold" type="checkbox" checked>
+      без диакритики
+    </label>
+    <label class="search-check" title="Скрыть блоки без совпадений">
+      <input id="doc-search-filter" type="checkbox">
+      только совпадения
+    </label>
+    <button id="doc-search-clear" type="button" class="ghost" title="Сбросить поиск (Esc)" hidden>✕</button>
+    <a id="doc-search-all" class="doc-search-all" href="/search">Во всех текстах →</a>
+  </div>
 
   <div class="reuse-settings wrap">
     <label>Законченные разборы по умолчанию:
@@ -97,7 +122,7 @@
 
   <div id="popover" class="popover" hidden></div>
 
-  <script src="/static/editor.js?v=20261012-ritter1"></script>
+  <script src="/static/editor.js?v=20261130-search1"></script>
   <script src="/static/timecodes.js?v=20260917-2"></script>
   <script src="/static/timecode_transport.js?v=20260927-1"></script>
 </body>

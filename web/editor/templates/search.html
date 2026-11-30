@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Поиск — Turoyo Corpus Glosser</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="alternate icon" href="/static/favicon.ico">
+  <link rel="stylesheet" href="/static/editor.css?v=20261130-search1">
+</head>
+<body>
+  <header class="bar">
+    <a href="/">← Все тексты</a>
+    <strong>Полнотекстовый поиск</strong>
+    <span class="grow"></span>
+    <a href="/labels">Инвентарь глосс</a>
+    <a href="/senses">Словник</a>
+    <a href="/guide">Инструкция</a>
+    <a href="/stats">Статистика</a>
+  </header>
+
+  <main class="wrap">
+    <section class="card search-panel">
+      <form id="search-form" class="search-form" autocomplete="off">
+        <div class="search-row">
+          <input
+            id="search-q"
+            name="q"
+            type="search"
+            placeholder="Поиск по текстам, морфемам, глоссам, переводам и примечаниям… (фраза в &quot;кавычках&quot;)"
+            autofocus
+          >
+          <button type="submit">Найти</button>
+        </div>
+        <div class="search-controls">
+          <label>Поле:
+            <select id="search-field" name="field">
+              <option value="all">Все поля</option>
+              <option value="source">Исходный текст</option>
+              <option value="morphemes">Морфемы</option>
+              <option value="glosses">Глоссы</option>
+              <option value="lemmas">Леммы</option>
+              <option value="translation">Перевод</option>
+              <option value="notes">Примечания и обсуждения</option>
+            </select>
+          </label>
+          <label>Текст:
+            <select id="search-doc" name="doc">
+              <option value="">Все тексты ({{ documents|length }})</option>
+              {% for doc in documents %}
+              <option value="{{ doc.document_id }}">{{ doc.title }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="search-check" title="Находить Mārbobo по запросу marbobo, ḥzelux по hzelux, ё по е">
+            <input id="search-fold" name="fold" type="checkbox" checked>
+            без учёта диакритики
+          </label>
+        </div>
+      </form>
+      <p class="muted search-hint">
+        Несколько слов ищутся вместе в одном блоке (И). Для точной фразы используйте кавычки, например <code>"naqqa ḥreto"</code>.
+      </p>
+    </section>
+
+    <div id="search-summary" class="search-summary muted" role="status" aria-live="polite"></div>
+    <div id="search-doc-chips" class="search-doc-chips" hidden></div>
+    <div id="search-results" class="search-results"></div>
+    <div id="search-more-wrap" class="search-more-wrap" hidden>
+      <button id="search-more" type="button" class="ghost">Показать ещё</button>
+    </div>
+  </main>
+
+  <script src="/static/search.js?v=20261130-search1"></script>
+</body>
+</html>
